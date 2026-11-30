@@ -57,6 +57,8 @@ class Alarm(BaseModel):
     minimum_unique_targets: int = 1
     enabled: bool = True
     cooldown_period: Optional[timedelta] = None
+    on_delay: Optional[timedelta] = None
+    off_delay: Optional[timedelta] = None
 
 
 class ConditionLog(BaseModel):
@@ -90,6 +92,9 @@ class AlarmLog(BaseModel):
     total_condition_logs: int
     start_time: AwareDatetime
     end_time: AwareDatetime
+    status: Optional[Literal['active', 'clearing', 'resolved']] = None
+    clears_at: Optional[AwareDatetime] = None
+    notification_suppressed: bool = False
 
 
 # --- TypeAdapters for lists ---
