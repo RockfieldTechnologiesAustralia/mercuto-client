@@ -142,7 +142,7 @@ class MercutoClient:
 
     def request(self, url: str, method: Literal['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'],
                 params: Optional[dict[str, Any]] = None,
-                json: Optional[dict[str, Any]] = None,
+                json: Optional[dict[str, Any] | list[Any]] = None,
                 raise_for_status: bool = True,
                 **kwargs: Any) -> requests.Response:
         """
@@ -150,7 +150,7 @@ class MercutoClient:
         :param url: The URL path (relative to the base API URL) to make the request to.
         :param method: The HTTP method to use (e.g., 'GET', 'POST', etc.).
         :param params: Optional dictionary of query parameters to include in the request.
-        :param json: Optional dictionary to send as a JSON payload in the request body.
+        :param json: Optional dictionary or list to send as a JSON payload in the request body.
         :param raise_for_status: Whether to raise an exception for HTTP error responses.
         :param kwargs: Additional keyword arguments to pass to the requests method.
         :return: The HTTP response object.
@@ -159,7 +159,7 @@ class MercutoClient:
 
     def _http_request(self, url: str, method: str,
                       params: Optional[dict[str, Any]] = None,
-                      json: Optional[dict[str, Any]] = None,
+                      json: Optional[dict[str, Any] | list[Any]] = None,
                       raise_for_status: bool = True,
                       **kwargs: Any) -> requests.Response:
         if url.startswith('/'):

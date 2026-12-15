@@ -39,7 +39,7 @@ class WireguardPeer(BaseModel):
 class SshTunnel(BaseModel):
     id: str
     name: str
-    project: str
+    project: Optional[str] = None
     assigned_port: int
     device_public_key: str
     description: Optional[str] = None
@@ -48,6 +48,19 @@ class SshTunnel(BaseModel):
     is_enabled: bool
     created_at: datetime
     updated_at: datetime
+
+
+# ── Admin ────────────────────────────────────────────────
+
+
+class RekeyResultItem(BaseModel):
+    id: str
+    name: str
+
+
+class RekeyResponse(BaseModel):
+    wireguard_peers_rekeyed: list[RekeyResultItem]
+    ssh_tunnels_rekeyed: list[RekeyResultItem]
 
 
 # ── Server Info ──────────────────────────────────────────
@@ -164,13 +177,10 @@ class MercutoConnectService:
         body: PayloadType = {
             'name': name,
             'is_enabled': is_enabled,
+            'description': description,
+            'isolation_group': isolation_group,
+            'project': project,
         }
-        if description is not None:
-            body['description'] = description
-        if isolation_group is not None:
-            body['isolation_group'] = isolation_group
-        if project is not None:
-            body['project'] = project
         r = self._client.request(f"{self._path}/wireguard/peers/{peer_id}", "PUT", json=body)
         return WireguardPeer.model_validate_json(r.text)
 
@@ -195,24 +205,25 @@ class MercutoConnectService:
         r = self._client.request(f"{self._path}/ssh/tunnels/{tunnel_id}", "GET")
         return SshTunnel.model_validate_json(r.text)
 
-    def create_ssh_tunnel(self, name: str, project: str,
+    def create_ssh_tunnel(self, name: str, project: Optional[str] = None,
                           description: Optional[str] = None) -> SshTunnel:
-        body: PayloadType = {'name': name, 'project': project}
+        body: PayloadType = {'name': name}
+        if project is not None:
+            body['project'] = project
         if description is not None:
             body['description'] = description
         r = self._client.request(f"{self._path}/ssh/tunnels/", "POST", json=body)
         return SshTunnel.model_validate_json(r.text)
 
-    def update_ssh_tunnel(self, tunnel_id: str, name: str, project: str,
+    def update_ssh_tunnel(self, tunnel_id: str, name: str, project: Optional[str],
                           is_enabled: bool,
                           description: Optional[str] = None) -> SshTunnel:
         body: PayloadType = {
             'name': name,
             'project': project,
             'is_enabled': is_enabled,
+            'description': description,
         }
-        if description is not None:
-            body['description'] = description
         r = self._client.request(f"{self._path}/ssh/tunnels/{tunnel_id}", "PUT", json=body)
         return SshTunnel.model_validate_json(r.text)
 
@@ -222,6 +233,13 @@ class MercutoConnectService:
 
     def delete_ssh_tunnel(self, tunnel_id: str) -> None:
         self._client.request(f"{self._path}/ssh/tunnels/{tunnel_id}", "DELETE")
+
+    # ── Admin ────────────────────────────────────────
+
+    def rekey_connections(self) -> RekeyResponse:
+        """Regenerate all WireGuard peer and SSH tunnel keypairs. Requires administrator permissions."""
+        r = self._client.request(f"{self._path}/admin/rekey", "POST")
+        return RekeyResponse.model_validate_json(r.text)
 
     # ── Server Info ──────────────────────────────────────
 

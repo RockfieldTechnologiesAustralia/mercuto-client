@@ -22,25 +22,25 @@ class ReportConfiguration(BaseModel):
     custom_policy: Optional[str] = None
 
 
-ReportLogStatus = Literal['PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED']
+ReportLogStatus = Literal['IN_PROGRESS', 'COMPLETED', 'FAILED']
 
 
 class ReportLog(BaseModel):
     code: str
     report_configuration: str
-    scheduled_start: Optional[AwareDatetime]
+    scheduled_start: Optional[AwareDatetime] = None
     actual_start: AwareDatetime
-    actual_finish: Optional[AwareDatetime]
+    actual_finish: Optional[AwareDatetime] = None
     status: ReportLogStatus
-    message: Optional[str]
-    access_url: Optional[str]
-    mime_type: Optional[str]
-    filename: Optional[str]
+    message: Optional[str] = None
+    access_url: Optional[str] = None
+    mime_type: Optional[str] = None
+    filename: Optional[str] = None
 
 
 class ReportSourceCodeRevision(BaseModel):
     code: str
-    project: Optional[str]
+    project: Optional[str] = None
     revision_date: AwareDatetime
     description: str
     source_code_url: str
@@ -129,6 +129,36 @@ class MercutoReportService:
             f'{self._path}/configurations', 'PUT', json=json)
         return ReportConfiguration.model_validate_json(r.text)
 
+    def get_report_configuration(self, report: str) -> ReportConfiguration:
+        """
+        Get a specific report configuration.
+        """
+        r = self._client.request(f'{self._path}/configurations/{report}', 'GET')
+        return ReportConfiguration.model_validate_json(r.text)
+
+    def update_report_configuration(self, report: str, label: str, schedule: str, revision: str,
+                                    contact_group: Optional[str] = None,
+                                    custom_policy: Optional[str] = None) -> ReportConfiguration:
+        """
+        Update a report configuration. Omitted optional fields (contact_group, custom_policy) are cleared.
+        """
+        json: PayloadType = {
+            'label': label,
+            'schedule': schedule,
+            'revision': revision,
+            'contact_group': contact_group,
+            'custom_policy': custom_policy,
+        }
+        r = self._client.request(
+            f'{self._path}/configurations/{report}', 'PATCH', json=json)
+        return ReportConfiguration.model_validate_json(r.text)
+
+    def delete_report_configuration(self, report: str) -> None:
+        """
+        Delete a report configuration. Its report logs must be deleted first.
+        """
+        self._client.request(f'{self._path}/configurations/{report}', 'DELETE')
+
     def generate_report(self, report: str, timestamp: datetime, mark_as_scheduled: bool = False) -> ReportLog:
         """
         Trigger generation of a scheduled report for a specific timestamp.
@@ -139,15 +169,24 @@ class MercutoReportService:
         })
         return ReportLog.model_validate_json(r.text)
 
-    def list_report_logs(self, project: str, report: Optional[str] = None) -> list[ReportLog]:
+    def list_report_logs(self, project: str, report: Optional[str] = None,
+                         start_time: Optional[datetime] = None, end_time: Optional[datetime] = None,
+                         limit: int = 100, offset: int = 0, ascending: bool = True) -> list[ReportLog]:
         """
         List report log entries for a specific project.
         """
         params: PayloadType = {
-            'project': project
+            'project': project,
+            'limit': limit,
+            'offset': offset,
+            'ascending': ascending,
         }
         if report is not None:
             params['configuration'] = report
+        if start_time is not None:
+            params['start_time'] = start_time.isoformat()
+        if end_time is not None:
+            params['end_time'] = end_time.isoformat()
         r = self._client.request(
             f'{self._path}/logs', 'GET', params=params)
         return _ReportLogListAdapter.validate_json(r.text)
@@ -159,6 +198,12 @@ class MercutoReportService:
         r = self._client.request(
             f'{self._path}/logs/{log}', 'GET')
         return ReportLog.model_validate_json(r.text)
+
+    def delete_report_log(self, log: str) -> None:
+        """
+        Delete a report log entry and its generated report.
+        """
+        self._client.request(f'{self._path}/logs/{log}', 'DELETE')
 
     def create_report_revision(self, revision_date: datetime,
                                description: str,
@@ -201,9 +246,8 @@ class MercutoReportService:
         json: PayloadType = {
             'revision_date': revision_date.isoformat(),
             'description': description,
+            'project': project,
         }
-        if project is not None:
-            json['project'] = project
         r = self._client.request(f'{self._path}/revisions', 'PUT', json=json)
         revision = ReportSourceCodeRevision.model_validate_json(r.text)
 

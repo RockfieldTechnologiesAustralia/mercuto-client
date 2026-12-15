@@ -13,7 +13,10 @@ from ..exceptions import MercutoHTTPException
 from . import PayloadType
 from ._util import BaseModel
 
-CameraType = Literal['BOSCH', 'DIRECT_RTSP', 'STATIC', 'ROCKFIELD-CAMERA-SERVER-VERSION-2', 'VIDAR']
+CameraType = Literal['BOSCH', 'DIRECT_RTSP', 'STATIC', 'ROCKFIELD-CAMERA-SERVER', 'ROCKFIELD-CAMERA-SERVER-VERSION-2',
+                     'VIDAR', 'MBS']
+# Camera types that can be created or updated through the API.
+CameraInType = Literal['BOSCH', 'DIRECT_RTSP', 'STATIC', 'ROCKFIELD-CAMERA-SERVER-VERSION-2']
 
 
 class Image(BaseModel):
@@ -24,9 +27,12 @@ class Image(BaseModel):
     name: str
     access_url: str
     access_expires: datetime
+    created_at: datetime
     camera: Optional[str] = None
     timestamp: Optional[datetime] = None
     event: Optional[str] = None
+    alarm_log: Optional[str] = None
+    thumbnail_url: Optional[str] = None
 
 
 class Video(BaseModel):
@@ -41,9 +47,12 @@ class Video(BaseModel):
 
     access_url: str
     access_expires: datetime
+    created_at: datetime
 
     event: Optional[str] = None
     camera: Optional[str] = None
+    alarm_log: Optional[str] = None
+    thumbnail_url: Optional[str] = None
 
 
 class _VideoUploadInitializeResponse(BaseModel):
@@ -65,6 +74,7 @@ class CameraTrigger(BaseModel):
     enabled: bool = True
     trigger_greater_than: Optional[float] = None
     trigger_less_than: Optional[float] = None
+    relative_to_peak_time: bool = True
 
 
 class AlarmCameraTrigger(BaseModel):
@@ -79,33 +89,44 @@ class AlarmCameraTrigger(BaseModel):
 AnyCameraTrigger = Annotated[CameraTrigger | AlarmCameraTrigger, Field(discriminator='trigger_type')]
 
 
+class SSHTunnel(BaseModel):
+    address: str
+    port: int
+    username: str
+
+
 class Camera(BaseModel):
+    """A camera. Credentials (passwords, keys) are never returned by the server."""
     code: str
     project: str
-    label: str
+    label: Optional[str]
     triggers: list[AnyCameraTrigger]
     camera_type: CameraType
-    encode_timestamp: bool = True
-    encode_blur: bool = False
+    encode_timestamp: bool
+    encode_blur: bool
     blur_steps: Optional[int] = None
     blur_sigma: Optional[float] = None
-    tunnel_address: Optional[str] = None
-    tunnel_port: Optional[int] = None
-    tunnel_username: Optional[str] = None
-    tunnel_password: Optional[str] = None
-    tunnel_key: Optional[str] = None
+    timezone: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    ssh_tunnel: Optional[SSHTunnel] = None
+    # Type-specific fields
     camera_ip: Optional[str] = None
     camera_port: Optional[int] = None
     camera_username: Optional[str] = None
-    camera_password: Optional[str] = None
     camera_serial: Optional[str] = None
     rtsp_url: Optional[str] = None
+    static_file_path: Optional[str] = None
+    mbs_serial_number: Optional[str] = None
+    mbs_server_uri: Optional[str] = None
+    mbs_server_username: Optional[str] = None
 
 
 # --- TypeAdapters for lists ---
 _ImagelistAdapter = TypeAdapter(list[Image])
 _VideolistAdapter = TypeAdapter(list[Video])
 _CameralistAdapter = TypeAdapter(list[Camera])
+_TriggerListAdapter = TypeAdapter(list[AnyCameraTrigger])
 
 
 class MercutoMediaService:
@@ -126,7 +147,8 @@ class MercutoMediaService:
                     end_time: Optional[datetime] = None,
                     limit: int = 10,
                     offset: int = 0,
-                    ascending: bool = True) -> list[Image]:
+                    ascending: bool = True,
+                    alarm_log: Optional[str] = None) -> list[Image]:
         params: PayloadType = {
             'project': project,
             'limit': limit,
@@ -137,6 +159,8 @@ class MercutoMediaService:
             params["camera"] = camera
         if event is not None:
             params["event"] = event
+        if alarm_log is not None:
+            params["alarm_log"] = alarm_log
         if start_time is not None:
             if start_time.tzinfo is None:
                 raise ValueError("start_time must be timezone-aware")
@@ -159,7 +183,8 @@ class MercutoMediaService:
                      camera: Optional[str] = None,
                      timestamp: Optional[datetime] = None,
                      event: Optional[str] = None,
-                     filedata: Optional[bytes] = None) -> Image:
+                     filedata: Optional[bytes] = None,
+                     alarm_log: Optional[str] = None) -> Image:
         """
         Upload an image to the media service.
         Provide either filename (path to file) or filedata (bytes of file) + filename (reference only).
@@ -175,6 +200,8 @@ class MercutoMediaService:
             params["timestamp"] = timestamp.isoformat()
         if event is not None:
             params["event"] = event
+        if alarm_log is not None:
+            params["alarm_log"] = alarm_log
 
         if filedata is not None:
             from io import BytesIO
@@ -196,7 +223,8 @@ class MercutoMediaService:
                     end_time: Optional[datetime] = None,
                     limit: int = 10,
                     offset: int = 0,
-                    ascending: bool = True) -> list[Video]:
+                    ascending: bool = True,
+                    alarm_log: Optional[str] = None) -> list[Video]:
         params: PayloadType = {
             'project': project,
             'limit': limit,
@@ -207,6 +235,8 @@ class MercutoMediaService:
             params["camera"] = camera
         if event is not None:
             params["event"] = event
+        if alarm_log is not None:
+            params["alarm_log"] = alarm_log
         if start_time is not None:
             if start_time.tzinfo is None:
                 raise ValueError("start_time must be timezone-aware")
@@ -242,8 +272,11 @@ class MercutoMediaService:
         if mime_type is None:
             raise ValueError(
                 f"Could not determine MIME type for file: {filename}")
-        if mime_type not in {'video/mp4', 'video/avi', 'video/mov', 'video/mkv'}:
+        extension = mimetypes.guess_extension(mime_type, strict=False)
+        if extension is None or extension.lower() not in {'.mp4', '.avi', '.mov', '.mkv'}:
             raise ValueError(f"Unsupported video MIME type: {mime_type}")
+        if start_time.tzinfo is None or end_time.tzinfo is None:
+            raise ValueError("start_time and end_time must be timezone-aware")
 
         # 1. Make the initialize upload request
         init_payload: PayloadType = {
@@ -289,34 +322,45 @@ class MercutoMediaService:
             f"{self._path}/cameras/{camera_code}", "GET")
         return Camera.model_validate_json(r.text)
 
-    def create_camera(self, project: str,
-                      label: str,
-                      triggers: list[AnyCameraTrigger],
-                      encode_timestamp: bool = True,
-                      encode_blur: bool = False,
-                      blur_steps: Optional[int] = None,
-                      blur_sigma: Optional[float] = None,
-                      tunnel_address: Optional[str] = None,
-                      tunnel_port: Optional[int] = None,
-                      tunnel_username: Optional[str] = None,
-                      tunnel_password: Optional[str] = None,
-                      tunnel_key: Optional[str] = None,
-                      camera_ip: Optional[str] = None,
-                      camera_port: Optional[int] = None,
-                      camera_username: Optional[str] = None,
-                      camera_password: Optional[str] = None,
-                      camera_serial: Optional[str] = None,
-                      camera_type: CameraType = 'DIRECT_RTSP',
-                      rtsp_url: Optional[str] = None,) -> Camera:
+    @staticmethod
+    def _camera_payload(label: str,
+                        triggers: list[AnyCameraTrigger],
+                        camera_type: CameraInType,
+                        encode_timestamp: bool,
+                        encode_blur: bool,
+                        blur_steps: Optional[int],
+                        blur_sigma: Optional[float],
+                        tunnel_address: Optional[str],
+                        tunnel_port: Optional[int],
+                        tunnel_username: Optional[str],
+                        tunnel_password: Optional[str],
+                        tunnel_key: Optional[str],
+                        camera_ip: Optional[str],
+                        camera_port: Optional[int],
+                        camera_username: Optional[str],
+                        camera_password: Optional[str],
+                        camera_serial: Optional[str],
+                        rtsp_url: Optional[str],
+                        timezone: Optional[str],
+                        latitude: Optional[float],
+                        longitude: Optional[float]) -> PayloadType:
         payload: PayloadType = {
             'label': label,
+            'camera_type': camera_type,
             'encode_timestamp': encode_timestamp,
             'encode_blur': encode_blur,
+            'triggers': [trigger.model_dump(mode='json') for trigger in triggers],  # type: ignore
         }
         if blur_steps is not None:
             payload['blur_steps'] = blur_steps
         if blur_sigma is not None:
             payload['blur_sigma'] = blur_sigma
+        if timezone is not None:
+            payload['timezone'] = timezone
+        if latitude is not None:
+            payload['latitude'] = latitude
+        if longitude is not None:
+            payload['longitude'] = longitude
         if tunnel_address is not None:
             tunnel_payload: PayloadType = {
                 'address': tunnel_address,
@@ -336,13 +380,99 @@ class MercutoMediaService:
             payload['camera_password'] = camera_password
         if camera_serial is not None:
             payload['camera_serial'] = camera_serial
-        payload['camera_type'] = camera_type
         if rtsp_url is not None:
             payload['rtsp_url'] = rtsp_url
+        return payload
 
-        if triggers:
-            payload['triggers'] = [trigger.model_dump(mode='json') for trigger in triggers]  # type: ignore
-
+    def create_camera(self, project: str,
+                      label: str,
+                      triggers: list[AnyCameraTrigger],
+                      encode_timestamp: bool = True,
+                      encode_blur: bool = False,
+                      blur_steps: Optional[int] = None,
+                      blur_sigma: Optional[float] = None,
+                      tunnel_address: Optional[str] = None,
+                      tunnel_port: Optional[int] = None,
+                      tunnel_username: Optional[str] = None,
+                      tunnel_password: Optional[str] = None,
+                      tunnel_key: Optional[str] = None,
+                      camera_ip: Optional[str] = None,
+                      camera_port: Optional[int] = None,
+                      camera_username: Optional[str] = None,
+                      camera_password: Optional[str] = None,
+                      camera_serial: Optional[str] = None,
+                      camera_type: CameraInType = 'DIRECT_RTSP',
+                      rtsp_url: Optional[str] = None,
+                      timezone: Optional[str] = None,
+                      latitude: Optional[float] = None,
+                      longitude: Optional[float] = None) -> Camera:
+        payload = self._camera_payload(
+            label=label, triggers=triggers, camera_type=camera_type, encode_timestamp=encode_timestamp,
+            encode_blur=encode_blur, blur_steps=blur_steps, blur_sigma=blur_sigma, tunnel_address=tunnel_address,
+            tunnel_port=tunnel_port, tunnel_username=tunnel_username, tunnel_password=tunnel_password,
+            tunnel_key=tunnel_key, camera_ip=camera_ip, camera_port=camera_port, camera_username=camera_username,
+            camera_password=camera_password, camera_serial=camera_serial, rtsp_url=rtsp_url, timezone=timezone,
+            latitude=latitude, longitude=longitude)
         r = self._client.request(
             f"{self._path}/cameras", "PUT", json=payload, params={'project': project})
         return Camera.model_validate_json(r.text)
+
+    def update_camera(self, camera_code: str,
+                      label: str,
+                      triggers: list[AnyCameraTrigger],
+                      camera_type: CameraInType,
+                      encode_timestamp: bool = True,
+                      encode_blur: bool = False,
+                      blur_steps: Optional[int] = None,
+                      blur_sigma: Optional[float] = None,
+                      tunnel_address: Optional[str] = None,
+                      tunnel_port: Optional[int] = None,
+                      tunnel_username: Optional[str] = None,
+                      tunnel_password: Optional[str] = None,
+                      tunnel_key: Optional[str] = None,
+                      remove_ssh_tunnel: bool = False,
+                      camera_ip: Optional[str] = None,
+                      camera_port: Optional[int] = None,
+                      camera_username: Optional[str] = None,
+                      camera_password: Optional[str] = None,
+                      camera_serial: Optional[str] = None,
+                      rtsp_url: Optional[str] = None,
+                      timezone: Optional[str] = None,
+                      latitude: Optional[float] = None,
+                      longitude: Optional[float] = None,
+                      remove_location: bool = False) -> Camera:
+        """
+        Replace a camera's settings and triggers.
+
+        The SSH tunnel, location, RTSP URL and camera password are left unchanged when omitted.
+        Use `remove_ssh_tunnel` or `remove_location` to clear the tunnel or location.
+        """
+        payload = self._camera_payload(
+            label=label, triggers=triggers, camera_type=camera_type, encode_timestamp=encode_timestamp,
+            encode_blur=encode_blur, blur_steps=blur_steps, blur_sigma=blur_sigma, tunnel_address=tunnel_address,
+            tunnel_port=tunnel_port, tunnel_username=tunnel_username, tunnel_password=tunnel_password,
+            tunnel_key=tunnel_key, camera_ip=camera_ip, camera_port=camera_port, camera_username=camera_username,
+            camera_password=camera_password, camera_serial=camera_serial, rtsp_url=rtsp_url, timezone=timezone,
+            latitude=latitude, longitude=longitude)
+        if remove_ssh_tunnel:
+            if tunnel_address is not None:
+                raise ValueError("Cannot set tunnel_address and remove_ssh_tunnel together")
+            payload['ssh_tunnel'] = None
+        if remove_location:
+            if latitude is not None or longitude is not None:
+                raise ValueError("Cannot set latitude/longitude and remove_location together")
+            payload['latitude'] = None
+            payload['longitude'] = None
+        r = self._client.request(
+            f"{self._path}/cameras/{camera_code}", "PATCH", json=payload)
+        return Camera.model_validate_json(r.text)
+
+    def update_camera_triggers(self, camera_code: str, triggers: list[AnyCameraTrigger]) -> Camera:
+        """Replace a camera's triggers without changing its other settings."""
+        r = self._client.request(
+            f"{self._path}/cameras/{camera_code}/triggers", "PATCH",
+            json=_TriggerListAdapter.dump_python(triggers, mode='json'))
+        return Camera.model_validate_json(r.text)
+
+    def delete_camera(self, camera_code: str) -> None:
+        self._client.request(f"{self._path}/cameras/{camera_code}", "DELETE")

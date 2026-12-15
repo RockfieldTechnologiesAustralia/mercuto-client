@@ -7,7 +7,7 @@ from typing import Optional
 
 from ..client import MercutoClient
 from ..exceptions import MercutoHTTPException
-from ..modules.media import AnyCameraTrigger, Camera, CameraType, Image, MercutoMediaService, Video
+from ..modules.media import AnyCameraTrigger, Camera, CameraInType, Image, MercutoMediaService, SSHTunnel, Video
 from ._utility import EnforceOverridesMeta, create_data_url
 
 logger = logging.getLogger(__name__)
@@ -45,15 +45,23 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
                       camera_username: Optional[str] = None,
                       camera_password: Optional[str] = None,
                       camera_serial: Optional[str] = None,
-                      camera_type: CameraType = 'DIRECT_RTSP',
-                      rtsp_url: Optional[str] = None,) -> Camera:
+                      camera_type: CameraInType = 'DIRECT_RTSP',
+                      rtsp_url: Optional[str] = None,
+                      timezone: Optional[str] = None,
+                      latitude: Optional[float] = None,
+                      longitude: Optional[float] = None) -> Camera:
         code = str(uuid.uuid4())
+        ssh_tunnel = None
+        if tunnel_address is not None:
+            if tunnel_port is None or tunnel_username is None:
+                raise MercutoHTTPException("SSH tunnel requires a port and username", 422)
+            ssh_tunnel = SSHTunnel(address=tunnel_address, port=tunnel_port, username=tunnel_username)
         camera = Camera(code=code, project=project, label=label, triggers=triggers, encode_timestamp=encode_timestamp,
                         encode_blur=encode_blur, blur_steps=blur_steps, blur_sigma=blur_sigma,
-                        tunnel_address=tunnel_address, tunnel_port=tunnel_port, tunnel_username=tunnel_username,
-                        tunnel_password=tunnel_password, tunnel_key=tunnel_key, camera_ip=camera_ip,
-                        camera_port=camera_port, camera_username=camera_username, camera_password=camera_password,
-                        camera_serial=camera_serial, camera_type=camera_type, rtsp_url=rtsp_url)
+                        ssh_tunnel=ssh_tunnel, camera_ip=camera_ip,
+                        camera_port=camera_port, camera_username=camera_username,
+                        camera_serial=camera_serial, camera_type=camera_type, rtsp_url=rtsp_url,
+                        timezone=timezone, latitude=latitude, longitude=longitude)
         self._cameras[code] = camera
         return camera
 
@@ -61,7 +69,8 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
                      camera: Optional[str] = None,
                      timestamp: Optional[datetime] = None,
                      event: Optional[str] = None,
-                     filedata: Optional[bytes] = None) -> Image:
+                     filedata: Optional[bytes] = None,
+                     alarm_log: Optional[str] = None) -> Image:
         code = str(uuid.uuid4())
         mime_type, _ = mimetypes.guess_type(filename, strict=False)
         if mime_type is None:
@@ -74,9 +83,10 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
             with open(filename, 'rb') as f:
                 data = f.read()
         data_url = create_data_url(mime_type, data)
-        image = Image(code=code, project=project, camera=camera, timestamp=timestamp, event=event, access_url=data_url,
-                      mime_type=mime_type, access_expires=datetime.now(timezone.utc) + timedelta(days=365),
-                      size_bytes=len(data), name=os.path.basename(filename))
+        now = datetime.now(timezone.utc)
+        image = Image(code=code, project=project, camera=camera, timestamp=timestamp, event=event, alarm_log=alarm_log,
+                      access_url=data_url, mime_type=mime_type, access_expires=now + timedelta(days=365),
+                      size_bytes=len(data), name=os.path.basename(filename), created_at=now)
         self._events[code] = image
         return image
 
@@ -87,12 +97,15 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
                     end_time: Optional[datetime] = None,
                     limit: int = 10,
                     offset: int = 0,
-                    ascending: bool = True) -> list[Image]:
+                    ascending: bool = True,
+                    alarm_log: Optional[str] = None) -> list[Image]:
         results = [img for img in self._events.values() if img.project == project]
         if camera:
             results = [img for img in results if img.camera == camera]
         if event:
             results = [img for img in results if img.event == event]
+        if alarm_log:
+            results = [img for img in results if img.alarm_log == alarm_log]
         if start_time:
             results = [img for img in results if img.timestamp and img.timestamp >= start_time]
         if end_time:
@@ -121,10 +134,11 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
         with open(filename, 'rb') as f:
             data = f.read()
             data_url = create_data_url(mime_type, data)
+        now = datetime.now(timezone.utc)
         video = Video(code=code, project=project, camera=camera, start_time=start_time, end_time=end_time, event=event,
                       access_url=data_url, mime_type=mime_type,
-                      access_expires=datetime.now(timezone.utc) + timedelta(days=365),
-                      size_bytes=len(data), name=os.path.basename(filename))
+                      access_expires=now + timedelta(days=365),
+                      size_bytes=len(data), name=os.path.basename(filename), created_at=now)
         self._videos[code] = video
         return code
 
@@ -135,7 +149,8 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
                     end_time: Optional[datetime] = None,
                     limit: int = 10,
                     offset: int = 0,
-                    ascending: bool = True) -> list[Video]:
+                    ascending: bool = True,
+                    alarm_log: Optional[str] = None) -> list[Video]:
         results = [vid for vid in self._videos.values() if vid.project == project]
         if camera:
             results = [vid for vid in results if vid.camera == camera]
@@ -143,6 +158,8 @@ class MockMercutoMediaService(MercutoMediaService, metaclass=EnforceOverridesMet
             if isinstance(event, str):
                 event = [event]
             results = [vid for vid in results if vid.event in event]
+        if alarm_log:
+            results = [vid for vid in results if vid.alarm_log == alarm_log]
         if start_time:
             results = [vid for vid in results if vid.start_time and vid.start_time >= start_time]
         if end_time:

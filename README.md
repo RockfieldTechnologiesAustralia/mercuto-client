@@ -66,7 +66,21 @@ This library is incomplete and may not be fully compliant with the latest Mercut
 - [ ] Username/password login
 
 ## Running tests
-Install test packages:
-`python -m uv sync --group tests`
-Run tests:
-`uv run pytest`
+
+GitHub Actions tests CPython 3.10 through 3.15 on Linux and Windows. The lint
+and type-check job uses Python 3.12. To set up that environment locally:
+
+```sh
+uv sync --all-groups --python 3.12
+```
+
+In VS Code, install the recommended extensions and select the interpreter in
+`.venv` if another environment is selected. MyPy uses the same configuration
+as CI, while Pylance still provides completions and navigation.
+
+Run the type check and tests:
+
+```sh
+uv run mypy
+uv run pytest ./mercuto_client/
+```

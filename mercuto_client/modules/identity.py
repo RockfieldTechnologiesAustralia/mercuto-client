@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, Optional
+from datetime import datetime
+from typing import TYPE_CHECKING, Literal, Optional
 
 from pydantic import TypeAdapter
 
@@ -7,6 +8,8 @@ if TYPE_CHECKING:
 
 from . import PayloadType
 from ._util import BaseModel
+
+TenantAction = Literal['IDENTITY:VIEW_TENANT', 'IDENTITY:EDIT_TENANT', 'IDENTITY:MANAGE_TENANT']
 
 
 class PermissionGroup(BaseModel):
@@ -26,7 +29,7 @@ class Tenant(BaseModel):
 class HiddenUserAPIKey(BaseModel):
     code: str
     description: str
-    last_used: Optional[str]
+    last_used: Optional[datetime]
     custom_policy: Optional[str] = None
 
 
@@ -38,8 +41,8 @@ class UserDetails(BaseModel):
 
 
 class UserActivitySummary(BaseModel):
-    first_seen: Optional[str] = None
-    last_seen: Optional[str] = None
+    first_seen: Optional[datetime] = None
+    last_seen: Optional[datetime] = None
     session_count: int
     relative_activity: int
 
@@ -51,7 +54,7 @@ class User(BaseModel):
     tenant: str
     permission_group: str
     details: Optional[UserDetails] = None
-    is_sso: bool = False
+    is_sso: bool
     activity: Optional[UserActivitySummary] = None
 
 
@@ -76,6 +79,23 @@ class VerifyMyPermissions(BaseModel):
     acl_policy: str
 
 
+class BatchVerifyUser(BaseModel):
+    user_code: str
+    acl_policy: str
+
+
+class DeviceKey(BaseModel):
+    code: str
+    project: str
+    description: str
+    last_used: Optional[datetime]
+    access_policy: str
+
+
+class VisibleDeviceKey(DeviceKey):
+    key: str
+
+
 class Healthcheck(BaseModel):
     status: str
 
@@ -85,6 +105,8 @@ _PermissionGrouplistAdapter = TypeAdapter(list[PermissionGroup])
 _TenantlistAdapter = TypeAdapter(list[Tenant])
 _UserlistAdapter = TypeAdapter(list[User])
 _HiddenUserAPIKeylistAdapter = TypeAdapter(list[HiddenUserAPIKey])
+_BatchVerifyUserlistAdapter = TypeAdapter(list[BatchVerifyUser])
+_DeviceKeylistAdapter = TypeAdapter(list[DeviceKey])
 
 
 class MercutoIdentityService:
@@ -101,6 +123,12 @@ class MercutoIdentityService:
     def get_my_permissions(self) -> VerifyMyPermissions:
         r = self._client.request(f"{self._path}/verify/me", "GET")
         return VerifyMyPermissions.model_validate_json(r.text)
+
+    def batch_verify_users(self, user_codes: list[str]) -> list[BatchVerifyUser]:
+        """Get the access policy of each user. Unknown or inaccessible users are omitted from the result."""
+        payload: PayloadType = {"user_codes": user_codes}
+        r = self._client.request(f"{self._path}/verify/batch", "POST", json=payload)
+        return _BatchVerifyUserlistAdapter.validate_json(r.text)
 
     # --- User routes ---
 
@@ -181,10 +209,18 @@ class MercutoIdentityService:
     def delete_api_key(self, user: str, key_code: str) -> None:
         self._client.request(f"{self._path}/users/{user}/api-keys/{key_code}", "DELETE")
 
+    def send_user_invite(self, code: str, reset_password: bool = True) -> None:
+        params: PayloadType = {"reset_password": reset_password}
+        self._client.request(f"{self._path}/users/{code}/send-invite", "POST", params=params)
+
     # --- Tenants routes ---
 
-    def list_tenants(self) -> list[Tenant]:
-        r = self._client.request(f"{self._path}/tenants", "GET")
+    def list_tenants(self, action: Optional[TenantAction] = None) -> list[Tenant]:
+        """List the tenants on which you are granted `action` (defaults to IDENTITY:VIEW_TENANT on the server)."""
+        params: PayloadType = {}
+        if action is not None:
+            params["action"] = action
+        r = self._client.request(f"{self._path}/tenants", "GET", params=params)
         return _TenantlistAdapter.validate_json(r.text)
 
     def get_tenant(self, code: str) -> Tenant:
@@ -203,6 +239,22 @@ class MercutoIdentityService:
             "logo_url": logo_url,
         }
         r = self._client.request(f"{self._path}/tenants", "POST", json=payload)
+        return Tenant.model_validate_json(r.text)
+
+    def update_tenant(
+        self,
+        code: str,
+        name: str,
+        description: str,
+        logo_url: Optional[str] = None
+    ) -> Tenant:
+        """Replace a tenant's name, description and logo. A `logo_url` of None removes the logo."""
+        payload: PayloadType = {
+            "name": name,
+            "description": description,
+            "logo_url": logo_url,
+        }
+        r = self._client.request(f"{self._path}/tenants/{code}", "PUT", json=payload)
         return Tenant.model_validate_json(r.text)
 
     # --- Permission Groups routes ---
@@ -249,3 +301,23 @@ class MercutoIdentityService:
             payload["acl_policy"] = acl_policy
         r = self._client.request(f"{self._path}/permission-groups/{group}", "PATCH", json=payload)
         return PermissionGroup.model_validate_json(r.text)
+
+    # --- Device Keys routes ---
+
+    def list_device_keys(self, project: str) -> list[DeviceKey]:
+        params: PayloadType = {"project": project}
+        r = self._client.request(f"{self._path}/device-keys", "GET", params=params)
+        return _DeviceKeylistAdapter.validate_json(r.text)
+
+    def create_device_key(self, project: str, description: str, access_policy: str) -> VisibleDeviceKey:
+        """Create a device key. The secret `key` is only returned in this response."""
+        payload: PayloadType = {
+            "project": project,
+            "description": description,
+            "access_policy": access_policy,
+        }
+        r = self._client.request(f"{self._path}/device-keys", "POST", json=payload)
+        return VisibleDeviceKey.model_validate_json(r.text)
+
+    def delete_device_key(self, code: str) -> None:
+        self._client.request(f"{self._path}/device-keys/{code}", "DELETE")
