@@ -11,6 +11,7 @@ from ..modules.identity import (
     MercutoIdentityService,
     PermissionGroup,
     Tenant,
+    TenantAction,
     User,
     UserDetails,
     VerifyMyPermissions,
@@ -82,7 +83,7 @@ class MockMercutoIdentityService(MercutoIdentityService, metaclass=EnforceOverri
     ) -> User:
         code = str(uuid.uuid4())
         user = User(code=code, username=username, description=description, tenant=tenant, permission_group=group,
-                    details=UserDetails())
+                    details=UserDetails(), is_sso=False)
         self._users[code] = user
         return user
 
@@ -150,7 +151,7 @@ class MockMercutoIdentityService(MercutoIdentityService, metaclass=EnforceOverri
         )
         return VisibleUserAPIKey(code=key_code, new_api_key=new_api_key, description=description, custom_policy=custom_policy)
 
-    def list_tenants(self) -> list[Tenant]:
+    def list_tenants(self, action: Optional[TenantAction] = None) -> list[Tenant]:
         return list(self._tenants.values())
 
     def get_tenant(self, code: str) -> Tenant:

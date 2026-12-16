@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, Union
 
 import requests as _requests
 from pydantic import Field, TypeAdapter, field_validator
@@ -76,6 +76,8 @@ class DeviceComponentIn(BaseModel):
 
 class DeviceComponent(DeviceComponentIn):
     code: str
+    metadata: dict[str, MetadataEntry]
+    channels: list[DeviceChannel]
     created_at: datetime
     updated_at: datetime
 
@@ -90,10 +92,10 @@ class Device(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     altitude: Optional[float] = None
-    metadata: dict[str, MetadataEntry] = Field(default_factory=dict)
-    channels: list[DeviceChannel] = []
-    components: list[DeviceComponent] = Field(default_factory=list)
-    children: list[str] = []
+    metadata: dict[str, MetadataEntry]
+    channels: list[DeviceChannel]
+    components: list[DeviceComponent]
+    children: list[str]
     created_at: datetime
     updated_at: datetime
 
@@ -131,6 +133,27 @@ class DashboardDefinition(BaseModel):
     widgets: list[DashboardRow] = []
 
 
+class SidebarDashboardRef(BaseModel):
+    type: Literal['dashboard'] = 'dashboard'
+    dashboard: str
+
+
+class SidebarGroup(BaseModel):
+    type: Literal['group'] = 'group'
+    title: str
+    icon: Optional[str] = None
+    default_open: bool = True
+    children: list['SidebarNode'] = Field(default_factory=list)
+
+
+SidebarNode = Annotated[Union[SidebarGroup, SidebarDashboardRef], Field(discriminator='type')]
+SidebarGroup.model_rebuild()
+
+
+class SidebarConfig(BaseModel):
+    groups: list[SidebarNode] = Field(default_factory=list)
+
+
 class ChannelStyle(BaseModel):
     colour: Optional[str] = None
     mode: Optional[str] = None
@@ -147,6 +170,7 @@ class DeviceTypeMapIcon(BaseModel):
 
 class MapConfig(BaseModel):
     default_style: Optional[str] = 'satellite'
+    terrain_enabled: bool = False
     device_type_icons: Optional[list[DeviceTypeMapIcon]] = None
     visible_fields: Optional[list[str]] = None
     cluster_enabled: Optional[bool] = True
@@ -170,6 +194,8 @@ class FeaturesConfig(BaseModel):
     reports: bool = False
     alarms: bool = False
     media: bool = False
+    defects: bool = False
+    insar: bool = False
     beta: bool = False
 
 
@@ -179,6 +205,7 @@ class PreferencesConfig(BaseModel):
 
 class Display(BaseModel):
     dashboards: list[DashboardDefinition]
+    sidebar: Optional[SidebarConfig] = None
     styles: StylesConfig
     map: MapConfig
     features: FeaturesConfig
@@ -201,27 +228,25 @@ class DeviceTypeMetadataField(BaseModel):
     unit: Optional[str] = None
     unit_code: Optional[str] = None
     description: Optional[str] = None
-    required: bool = False
-    identity: bool = False
+    required: bool
+    identity: bool
 
 
 class DeviceTypeChannel(BaseModel):
     field_key: str
     field: str
+    important: bool = True
     unit: Optional[str] = None
     unit_code: Optional[str] = None
     description: Optional[str] = None
-    channel_label_template: Optional[str] = None
-    required: bool = True
-    important: bool = True
 
 
 class DeviceTypeFunction(BaseModel):
     key: str
     label: str
     description: Optional[str] = None
-    metadata_fields: list[DeviceTypeMetadataField] = []
-    channels: list[DeviceTypeChannel] = []
+    metadata_fields: list[DeviceTypeMetadataField]
+    channels: list[DeviceTypeChannel]
 
 
 class DeviceTypeComponentType(BaseModel):
@@ -229,23 +254,24 @@ class DeviceTypeComponentType(BaseModel):
     label: str
     plural_label: str
     description: str | None = None
-    metadata_fields: list[DeviceTypeMetadataField] = Field(default_factory=list)
-    channels: list[DeviceTypeChannel] = Field(default_factory=list)
-    min_count: int = 0
+    metadata_fields: list[DeviceTypeMetadataField]
+    channels: list[DeviceTypeChannel]
+    min_count: int
     max_count: int | None = None
 
 
 class DeviceType(BaseModel):
     code: str
+    category: str
     label: str
     manufacturer: Optional[str] = None
     model_number: Optional[str] = None
     description: Optional[str] = None
     icon: Optional[str] = None
-    metadata_fields: list[DeviceTypeMetadataField] = []
-    channels: list[DeviceTypeChannel] = []
-    functions: list[DeviceTypeFunction] = []
-    component_types: list[DeviceTypeComponentType] = Field(default_factory=list)
+    metadata_fields: list[DeviceTypeMetadataField]
+    channels: list[DeviceTypeChannel]
+    functions: list[DeviceTypeFunction]
+    component_types: list[DeviceTypeComponentType]
 
     def get_function(self, key: str) -> Optional[DeviceTypeFunction]:
         return next((function for function in self.functions if function.key == key), None)
@@ -327,6 +353,11 @@ class UploadSession(BaseModel):
     expires_at: datetime
 
 
+class UploadState(BaseModel):
+    code: str
+    state: Literal['pending', 'expired']
+
+
 # ── TypeAdapters ─────────────────────────────────────────────────────────────
 
 _ProjectListAdapter = TypeAdapter(list[Project])
@@ -334,6 +365,7 @@ _DeviceListAdapter = TypeAdapter(list[Device])
 _DeviceTypeListAdapter = TypeAdapter(list[DeviceType])
 _DeviceGroupListAdapter = TypeAdapter(list[DeviceGroup])
 _DocumentListAdapter = TypeAdapter(list[Document])
+_StrListAdapter = TypeAdapter(list[str])
 
 
 class MercutoAssetService:
@@ -360,6 +392,15 @@ class MercutoAssetService:
     def put_display_dashboards(self, code: str, value: list[DashboardDefinition]) -> Display:
         payload: PayloadType = {'section': 'dashboards'}
         payload['value'] = [v.model_dump(mode='json') for v in value]  # type: ignore[assignment]
+        r = self._client.request(
+            f"{self._path}/projects/{code}/display", 'PUT', json=payload)
+        return Display.model_validate_json(r.text)
+
+    def put_display_sidebar(self, code: str, value: Optional[SidebarConfig]) -> Display:
+        payload: PayloadType = {
+            'section': 'sidebar',
+            'value': value.model_dump(mode='json') if value is not None else None,
+        }
         r = self._client.request(
             f"{self._path}/projects/{code}/display", 'PUT', json=payload)
         return Display.model_validate_json(r.text)
@@ -572,7 +613,7 @@ class MercutoAssetService:
 
     # --- Device types routes (read-only; catalogue is hardcoded server-side) ---
 
-    def list_device_types(self, limit: int = 100, offset: int = 0) -> list[DeviceType]:
+    def list_device_types(self, limit: int = 50, offset: int = 0) -> list[DeviceType]:
         params: PayloadType = {'limit': limit, 'offset': offset}
         r = self._client.request(
             f"{self._path}/device-types", 'GET', params=params)
@@ -662,13 +703,17 @@ class MercutoAssetService:
         tag: Optional[list[str]] = None,
         limit: int = 100,
         offset: int = 0,
+        search: Optional[str] = None,
+        scope: Literal['all', 'library'] = 'all',
     ) -> list[Document]:
         params: PayloadType = {'project': project,
-                               'limit': limit, 'offset': offset}
+                               'limit': limit, 'offset': offset, 'scope': scope}
         if device is not None:
             params['device'] = device
         if tag:
             params['tag'] = tag  # type: ignore[assignment]
+        if search is not None:
+            params['search'] = search
         r = self._client.request(
             f"{self._path}/documents", 'GET', params=params)
         return _DocumentListAdapter.validate_json(r.text)
@@ -698,7 +743,22 @@ class MercutoAssetService:
     def delete_document(self, code: str) -> None:
         self._client.request(f"{self._path}/documents/{code}", 'DELETE')
 
+    # --- Document tags routes ---
+
+    def list_document_tags(self, project: str) -> list[str]:
+        params: PayloadType = {'project': project}
+        r = self._client.request(
+            f"{self._path}/document-tags", 'GET', params=params)
+        return _StrListAdapter.validate_json(r.text)
+
     # --- Uploads routes ---
+
+    def get_upload(self, code: str) -> UploadState:
+        r = self._client.request(f"{self._path}/uploads/{code}", 'GET')
+        return UploadState.model_validate_json(r.text)
+
+    def cancel_upload(self, code: str) -> None:
+        self._client.request(f"{self._path}/uploads/{code}", 'DELETE')
 
     def upload_document(
         self,

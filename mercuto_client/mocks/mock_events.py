@@ -5,7 +5,7 @@ from typing import Optional
 
 from ..client import MercutoClient
 from ..exceptions import MercutoHTTPException
-from ..modules.events import Axle, EditVehicleIn, Event, EventStatistics, LatestEvent, Tag, Vehicle
+from ..modules.events import AdjacentEventDirection, Axle, EditVehicleIn, Event, EventStatistics, LatestEvent, Tag, Vehicle
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ class MockMercutoEventService:
                     offset: int = 0,
                     start_time: Optional[datetime] = None,
                     end_time: Optional[datetime] = None,
-                    ascending: bool = False) -> list[Event]:
+                    ascending: bool = True) -> list[Event]:
         items = [e for e in self._events.values() if e.project == project]
         if start_time is not None:
             items = [e for e in items if e.start_time >= start_time]
@@ -121,7 +121,7 @@ class MockMercutoEventService:
         self._events[event] = event_model.model_copy(
             update={'tags': list(tags)})
 
-    def get_next_event(self, event: str, direction: str, step: int = 1) -> Event:
+    def get_next_event(self, event: str, direction: AdjacentEventDirection, step: int = 1) -> Event:
         if event not in self._events:
             raise MercutoHTTPException("Event not found", 404)
         event_model = self._events[event]

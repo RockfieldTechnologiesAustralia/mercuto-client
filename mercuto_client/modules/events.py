@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional
 
-from pydantic import AwareDatetime, TypeAdapter
+from pydantic import AwareDatetime, Field, TypeAdapter
 
 if TYPE_CHECKING:
     from ..client import MercutoClient
@@ -30,6 +30,11 @@ class GenericDetectorConfig(BaseModel):
     max_files: int = -1
     maximise: bool = True
     detector_type: Literal['generic'] = 'generic'
+
+
+DetectorConfig = Annotated[CronDetectorConfig | GenericDetectorConfig, Field(discriminator='detector_type')]
+
+AdjacentEventDirection = Literal['forward', 'backward']
 
 
 class Tag(BaseModel):
@@ -98,7 +103,7 @@ class DetectorSettings(BaseModel):
     code: str
     project: str
     enabled: bool
-    config: CronDetectorConfig | GenericDetectorConfig
+    config: DetectorConfig
     datatables: list[str]
 
 
@@ -363,7 +368,7 @@ class MercutoEventService:
                     offset: int = 0,
                     start_time: Optional[datetime] = None,
                     end_time: Optional[datetime] = None,
-                    ascending: bool = False) -> list[Event]:
+                    ascending: bool = True) -> list[Event]:
         params: PayloadType = {
             'project': project,
             'limit': limit,
@@ -439,7 +444,7 @@ class MercutoEventService:
             f"{self._path}/details/{event}/reprocess", "POST", params=params)
         return ReprocessingJob.model_validate_json(r.text)
 
-    def get_next_event(self, event: str, direction: str, step: int = 1) -> Event:
+    def get_next_event(self, event: str, direction: AdjacentEventDirection, step: int = 1) -> Event:
         params: PayloadType = {'direction': direction, 'step': step}
         r = self._client.request(
             f"{self._path}/details/{event}/next", "GET", params=params)
@@ -504,7 +509,7 @@ class MercutoEventService:
 
     def set_processing_config(self, project: str,
                               config: ProcessingConfigBodyIn,
-                              enabled: bool = True) -> ProcessingConfig:
+                              enabled: bool = False) -> ProcessingConfig:
         body: PayloadType = {
             'project': project,
             'enabled': enabled,

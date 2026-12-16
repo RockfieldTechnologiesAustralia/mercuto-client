@@ -1,4 +1,7 @@
 {
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    // CI uses MyPy for type checking; keep Pylance for editor features.
+    "python.analysis.typeCheckingMode": "off",
     "python.testing.pytestArgs": [
         "mercuto_client"
     ],
@@ -15,12 +18,12 @@
     "autopep8.args": [
         "--max-line-length=150"
     ],
-    // flake8, isort and mypy read their settings from .flake8 and pyproject.toml
-    // (no explicit args needed). "fromEnvironment" uses the tools installed in the
-    // project's virtual env so versions match the GitHub Actions checks.
+    // Use the tools from the selected environment and the repository's configs.
     "flake8.importStrategy": "fromEnvironment",
     "isort.importStrategy": "fromEnvironment",
     "mypy-type-checker.importStrategy": "fromEnvironment",
-    // Check the whole workspace like CI does, not just the open file.
-    "mypy-type-checker.reportingScope": "workspace"
+    "mypy-type-checker.preferDaemon": false,
+    // Use the same files configured in pyproject.toml as CI.
+    "mypy-type-checker.reportingScope": "custom",
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
 }

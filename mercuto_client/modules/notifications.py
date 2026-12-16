@@ -5,6 +5,7 @@ from pydantic import TypeAdapter
 if TYPE_CHECKING:
     from ..client import MercutoClient
 
+from . import PayloadType
 from ._util import BaseModel
 
 ContactMethod = Literal['EMAIL', 'SMS']
@@ -17,21 +18,13 @@ class ContactGroup(BaseModel):
     users: dict[str, list[ContactMethod]]
 
 
-class NotificationAttachment(BaseModel):
-    """
-    Attachment to include in the notification.
-    """
-    filename: str
-    presigned_url: str  # Presigned URL to fetch the attachment from.
-    mime_type: str
-
-
 class Healthcheck(BaseModel):
     status: str
 
 
 # --- TypeAdapters for lists ---
 _ContactGroupListAdapter = TypeAdapter(list[ContactGroup])
+_StrAdapter = TypeAdapter(str)
 
 
 class MercutoNotificationService:
@@ -59,30 +52,32 @@ class MercutoNotificationService:
         })
         return ContactGroup.model_validate_json(r.text)
 
-    def issue_notification(self, contact_group: str, subject: str, html: str,
-                           alternative_plaintext: Optional[str] = None,
-                           attachments: Optional[list[NotificationAttachment]] = None,
-                           unsubscribe_placeholder_text: Optional[str] = None) -> None:
+    def update_contact_group(self, code: str, users: dict[str, list[ContactMethod]],
+                             label: Optional[str] = None) -> ContactGroup:
         """
-        Issue a notification to all contacts within a contact group, based on their contact preferences.
+        Update a contact group's contacts and optionally its label.
 
-        :param contact_group: The code of the contact group to send the notification to.
-        :param subject: The subject of the notification (i.e. email subject line).
-        :param html: The HTML content of the notification.
-        :param alternative_plaintext: Optional plaintext alternative for the notification.
-            Alternative plaintext is used for SMS notifications and for email clients that do not support HTML.
-        :param attachments: Optional list of attachments to include in the notification.
-            Only applicable for email notifications.
-        :param unsubscribe_placeholder_text: Optional placeholder text for unsubscribe links.
-            Any text matching this placeholder will be replaced with an unsubscribe link for email notifications.
-        :return: None
+        `users` replaces the contacts of all users visible to the caller; contacts of users the caller cannot see are kept.
         """
+        payload: PayloadType = {"users": users}  # type: ignore[dict-item]
+        if label is not None:
+            payload["label"] = label
+        r = self._client.request(f"{self._path}/contact-groups/{code}", "PATCH", json=payload)
+        return ContactGroup.model_validate_json(r.text)
 
-        self._client.request(f"{self._path}/contact-groups/{contact_group}/notify", "POST", json={
-            "subject": subject,
-            "html": html,
-            "alternative_plaintext": alternative_plaintext,
-            "attachments": [attachment.model_dump() for attachment in attachments] if attachments else [],
-            "unsubscribe_placeholder_text": unsubscribe_placeholder_text
-        })
-        return
+    def delete_contact_group(self, code: str) -> None:
+        self._client.request(f"{self._path}/contact-groups/{code}", "DELETE")
+
+    def unsubscribe_from_contact_group(self, code: str, user: str, verify_token: str,
+                                       methods: Optional[list[ContactMethod]] = None) -> str:
+        """
+        Remove a user from a contact group using the verification token from a notification's unsubscribe link.
+        No credentials are required.
+
+        :param methods: Contact methods to unsubscribe from. Defaults to all methods.
+        """
+        params: PayloadType = {"user": user, "verify_token": verify_token}
+        if methods is not None:
+            params["method"] = [str(m) for m in methods]
+        r = self._client.request(f"{self._path}/contact-groups/{code}/unsubscribe", "POST", params=params)
+        return _StrAdapter.validate_json(r.text)

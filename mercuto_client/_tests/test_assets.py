@@ -18,6 +18,15 @@ def http_client() -> Iterator[tuple[MercutoClient, MagicMock]]:
         'project': 'project-a',
         'label': 'Sensor',
         'device_type': 'worldsensing-psa',
+        'function': None,
+        'parent': None,
+        'latitude': None,
+        'longitude': None,
+        'altitude': None,
+        'metadata': {},
+        'channels': [],
+        'components': [],
+        'children': [],
         'created_at': '2026-10-25T00:00:00Z',
         'updated_at': '2026-10-25T00:00:00Z',
     }).encode()
@@ -30,7 +39,15 @@ def http_client() -> Iterator[tuple[MercutoClient, MagicMock]]:
 def test_device_type_functions() -> None:
     device_type = DeviceType.model_validate_json(json.dumps({
         'code': 'worldsensing-psa',
+        'category': 'sensor',
         'label': 'PSA',
+        'manufacturer': None,
+        'model_number': None,
+        'description': None,
+        'icon': None,
+        'metadata_fields': [],
+        'channels': [],
+        'component_types': [],
         'functions': [{
             'key': 'natural_frequency',
             'label': 'Natural frequency tracking',
@@ -40,15 +57,25 @@ def test_device_type_functions() -> None:
                 'label': 'Mode axis',
                 'data_type': 'string',
                 'multiple': False,
+                'unit': None,
+                'unit_code': None,
+                'description': None,
+                'required': False,
+                'identity': False,
             }],
             'channels': [{
                 'field_key': 'natural_frequency',
                 'field': 'Natural Frequency',
                 'unit': 'Hz',
+                'unit_code': None,
+                'description': None,
             }],
         }, {
             'key': 'cable_tension',
             'label': 'Hanger cable tension',
+            'description': None,
+            'metadata_fields': [],
+            'channels': [],
         }],
     }))
     function = device_type.get_function('natural_frequency')
@@ -59,6 +86,7 @@ def test_device_type_functions() -> None:
     assert function.metadata_fields[0].key == 'natural_frequency_axis'
     assert isinstance(function.channels[0], DeviceTypeChannel)
     assert function.channels[0].field_key == 'natural_frequency'
+    assert function.channels[0].important is True
     assert function.channels[0].unit == 'Hz'
     cable_function = device_type.get_function('cable_tension')
     assert cable_function is not None
@@ -69,7 +97,10 @@ def test_device_type_functions() -> None:
 
 
 def test_device_type_without_functions() -> None:
-    device_type = DeviceType.model_validate_json('{"code": "sensor", "label": "Sensor"}')
+    device_type = DeviceType.model_validate_json(json.dumps({
+        'code': 'sensor', 'category': 'other', 'label': 'Sensor', 'metadata_fields': [], 'channels': [],
+        'functions': [], 'component_types': [],
+    }))
     assert device_type.functions == []
     assert device_type.get_function('natural_frequency') is None
 
@@ -115,3 +146,29 @@ def test_parse_device_function(http_client: tuple[MercutoClient, MagicMock], fun
     device = client.assets().get_device('device-a')
     assert isinstance(device, Device)
     assert device.function == function
+
+
+def _respond(request: MagicMock, status_code: int, body: object) -> None:
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = json.dumps(body).encode() if body is not None else b''
+    request.return_value = response
+
+
+def test_list_document_tags(http_client: tuple[MercutoClient, MagicMock]) -> None:
+    client, request = http_client
+    _respond(request, 200, ['drawing', 'photo'])
+    assert client.assets().list_document_tags('project-a') == ['drawing', 'photo']
+    assert request.call_args.args == ('GET', 'https://testserver/assets/document-tags')
+    assert request.call_args.kwargs['params'] == {'project': 'project-a'}
+
+
+def test_get_and_cancel_upload(http_client: tuple[MercutoClient, MagicMock]) -> None:
+    client, request = http_client
+    _respond(request, 200, {'code': 'upload-a', 'state': 'pending'})
+    upload = client.assets().get_upload('upload-a')
+    assert request.call_args.args == ('GET', 'https://testserver/assets/uploads/upload-a')
+    assert (upload.code, upload.state) == ('upload-a', 'pending')
+    _respond(request, 204, None)
+    client.assets().cancel_upload('upload-a')
+    assert request.call_args.args == ('DELETE', 'https://testserver/assets/uploads/upload-a')

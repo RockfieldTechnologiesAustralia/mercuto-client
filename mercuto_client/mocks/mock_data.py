@@ -15,6 +15,7 @@ from ..modules.data import (
     Channel,
     ChannelClassification,
     ChannelFormat,
+    DataRequestFilterOptions,
     Datatable,
     DatatableColumn,
     FileFormat,
@@ -24,6 +25,7 @@ from ..modules.data import (
     MercutoDataService,
     MetricDataSample,
     SecondaryDataSample,
+    StorageClass,
     Units,
 )
 from ._utility import EnforceOverridesMeta
@@ -58,6 +60,12 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
         for channel in self._channels.values():
             channel.last_valid_timestamp = self._last_timestamp(channel.code)
 
+    @staticmethod
+    def _storage_class(classification: ChannelClassification) -> StorageClass:
+        if classification in (ChannelClassification.EVENT_METRIC, ChannelClassification.PRIMARY_EVENT_AGGREGATE):
+            return StorageClass.METRIC
+        return StorageClass.LOCAL
+
     def list_channels(self,
                       project: str,
                       classification: Optional[ChannelClassification] = None,
@@ -86,7 +94,10 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
                        aggregate: Optional[str] = None,
                        source: Optional[str] = None,
                        metric: Optional[str] = None,
-                       is_wallclock_interval: bool = True) -> Channel:
+                       is_wallclock_interval: bool = True,
+                       burstable: bool = False,
+                       datatable: Optional[str] = None,
+                       datatable_column_label: Optional[str] = None) -> Channel:
 
         if multiplier != 1.0:
             logger.warning("MockMercutoDataService does not support channel multiplier.")
@@ -108,12 +119,15 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
                           units=None,
                           sampling_period=sampling_period,
                           classification=classification,
+                          storage_class=self._storage_class(classification),
                           label=label,
+                          burstable=burstable,
                           metric=metric,
                           source=source,
                           aggregate=aggregate,
                           value_range_min=None,
                           value_range_max=None,
+                          delta_max=None,
                           multiplier=multiplier,
                           offset=offset,
                           last_valid_timestamp=None,
@@ -125,14 +139,15 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
     def update_channel(self, code: str, label: Optional[str] = None, units: Optional[str] = None,
                        metric: Optional[str] = None, multiplier: Optional[float] = None,
                        offset: Optional[float] = None, sampling_period: Optional[timedelta] = None,
-                       is_wallclock_interval: Optional[bool] = None) -> Channel:
+                       is_wallclock_interval: Optional[bool] = None,
+                       burstable: Optional[bool] = None) -> Channel:
         if code not in self._channels:
             raise MercutoHTTPException(status_code=404, message="Channel not found")
         channel = self._channels[code]
         if label is not None:
             channel.label = label
         if units is not None:
-            channel.units = self.get_unit(units)
+            channel.units = self._units.get(units)
         if metric is not None:
             channel.metric = metric
         if multiplier is not None:
@@ -143,6 +158,8 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
             channel.sampling_period = sampling_period
         if is_wallclock_interval is not None:
             channel.is_wallclock_interval = is_wallclock_interval
+        if burstable is not None:
+            channel.burstable = burstable
         self._channels[code] = channel
         return channel
 
@@ -156,7 +173,11 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
                        file_format: FileFormat = FileFormat.PARQUET,
                        channel_format: ChannelFormat = ChannelFormat.CODE,
                        aggregation: Optional[AggregationOptions] = None,
+                       filter: Optional[DataRequestFilterOptions] = None,
                        timeout: float = 0) -> GetStatusRequestResponse:
+
+        if filter is not None:
+            raise NotImplementedError("MockMercutoDataService does not support request filters.")
 
         if channel_format != ChannelFormat.CODE:
             raise NotImplementedError(f"Unsupported channel format: {channel_format}")
@@ -461,12 +482,9 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
             self._secondary_and_primary_buffer = pd.concat([self._secondary_and_primary_buffer, frame]).sort_index()
         self._update_last_valid_samples()
 
-    def get_latest_samples(self, project: str, include_primary: bool = True) -> list[LatestDataSample]:
-        if include_primary:
-            channels = [c.code for c in self._channels.values() if c.project == project]
-        else:
-            channels = [ch for ch in channels if self._channels[ch].classification !=
-                        ChannelClassification.PRIMARY and self._channels[ch].project == project]
+    def get_latest_samples(self, project: str) -> list[LatestDataSample]:
+        channels = [c.code for c in self._channels.values()
+                    if c.project == project and c.classification != ChannelClassification.PRIMARY]
 
         out: list[LatestDataSample] = []
 
@@ -488,14 +506,5 @@ class MockMercutoDataService(MercutoDataService, metaclass=EnforceOverridesMeta)
                                         value=row['value']))
         return out
 
-    def get_unit(self, code: str) -> Optional[Units]:
-        return self._units.get(code)
-
     def list_units(self) -> list[Units]:
         return list(self._units.values())
-
-    def create_unit(self, name: str, unit: str) -> Units:
-        code = str(uuid.uuid4())
-        unit_obj = Units(code=code, name=name, unit=unit)
-        self._units[code] = unit_obj
-        return unit_obj

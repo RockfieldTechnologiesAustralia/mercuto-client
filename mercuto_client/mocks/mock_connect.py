@@ -115,14 +115,14 @@ class MockMercutoConnectService(MercutoConnectService, metaclass=EnforceOverride
             raise MercutoHTTPException(f"SSH tunnel not found: {tunnel_id}", 404)
         return self._ssh_tunnels[tunnel_id]
 
-    def create_ssh_tunnel(self, name: str, project: str,
+    def create_ssh_tunnel(self, name: str, project: Optional[str] = None,
                           description: Optional[str] = None) -> SshTunnel:
         tunnel_id = str(uuid.uuid4())
         tunnel = SshTunnel(
             id=tunnel_id, name=name, project=project,
             assigned_port=22000 + len(self._ssh_tunnels),
             device_public_key=f"mock-device-pubkey-{tunnel_id}",
-            description=description, status="active",
+            description=description, status="pending",
             last_heartbeat=None, is_enabled=True,
             created_at=_MOCK_NOW, updated_at=_MOCK_NOW,
         )
@@ -130,7 +130,7 @@ class MockMercutoConnectService(MercutoConnectService, metaclass=EnforceOverride
         self._ssh_tunnel_keys[tunnel_id] = f"mock-device-privkey-{tunnel_id}"
         return tunnel
 
-    def update_ssh_tunnel(self, tunnel_id: str, name: str, project: str,
+    def update_ssh_tunnel(self, tunnel_id: str, name: str, project: Optional[str],
                           is_enabled: bool,
                           description: Optional[str] = None) -> SshTunnel:
         if tunnel_id not in self._ssh_tunnels:
