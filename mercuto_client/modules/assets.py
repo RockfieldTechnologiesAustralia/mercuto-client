@@ -235,7 +235,7 @@ class DeviceTypeMetadataField(BaseModel):
 class DeviceTypeChannel(BaseModel):
     field_key: str
     field: str
-    important: bool
+    important: bool = True
     unit: Optional[str] = None
     unit_code: Optional[str] = None
     description: Optional[str] = None

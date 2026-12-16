@@ -66,7 +66,6 @@ def test_device_type_functions() -> None:
             'channels': [{
                 'field_key': 'natural_frequency',
                 'field': 'Natural Frequency',
-                'important': True,
                 'unit': 'Hz',
                 'unit_code': None,
                 'description': None,
@@ -87,6 +86,7 @@ def test_device_type_functions() -> None:
     assert function.metadata_fields[0].key == 'natural_frequency_axis'
     assert isinstance(function.channels[0], DeviceTypeChannel)
     assert function.channels[0].field_key == 'natural_frequency'
+    assert function.channels[0].important is True
     assert function.channels[0].unit == 'Hz'
     cable_function = device_type.get_function('cable_tension')
     assert cable_function is not None
